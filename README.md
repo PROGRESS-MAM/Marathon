@@ -67,6 +67,11 @@ Ohne Fehler:
 
 Bei einem Fehler bleibt die JSON Version 7; der Fehlerbericht `reports/errors/transfer_<stempel>_errors.txt` nennt alle Gründe, bei Ordnern jeden betroffenen Ordner mit seinen Dateien. Scheitert das Entfernen eines Ordners trotz Prüfung, nennt er die bereits entfernten leeren Ordner.
 
+## Update auf 1.20.1
+
+- Geänderte Programmdatei `core/ftp.py` kopieren; JSON-Version 8 und `res/config.ini` bleiben unverändert.
+- `send-to-ftp` liest den Zielordner nur noch einmal je Befehl und meldet während der Clip-Prüfung alle 50 Clips den Fortschritt.
+
 ## Update auf 1.20.0
 
 - Geänderte Programmdateien und die neue `core/ftpjobs.py` kopieren; JSON-Version 8 bleibt, kein Transfer nötig.
@@ -491,7 +496,7 @@ Marathon> send-to-ftp
 python marathon.py send-to-ftp    # oder direkt beim Start
 ~~~
 
-1. `send-to-ftp` prüft bereite, aktive Clips und gibt bestandene Clips frei. Die History erhält `Für FTP freigegeben`. **Letzte Prüfung:** Vor dem Freigeben sucht Marathon neu in EditShare und Veritone, nur in den Kollektionen der freizugebenden Clips (Dauer wie `update-index`; der Index bleibt unverändert). Freigegeben wird ein Clip nur, wenn er in EditShare genau einmal gefunden wird, Kollektion, `001 Identifier`, `014 Title Original` und Veritone-ID der JSON entsprechen, kein anderer EditShare-Clip der Kollektion denselben Identifier hat und der Barcode bei Veritone genau ein Asset hat. Scheitert die Suche, bricht der Befehl ab, ohne etwas freizugeben.
+1. `send-to-ftp` prüft bereite, aktive Clips und gibt bestandene Clips frei. Die History erhält `Für FTP freigegeben`. **Letzte Prüfung:** Vor dem Freigeben sucht Marathon neu in EditShare und Veritone, nur in den Kollektionen der freizugebenden Clips (Dauer wie `update-index`; der Index bleibt unverändert). Freigegeben wird ein Clip nur, wenn er in EditShare genau einmal gefunden wird, Kollektion, `001 Identifier`, `014 Title Original` und Veritone-ID der JSON entsprechen, kein anderer EditShare-Clip der Kollektion denselben Identifier hat und der Barcode bei Veritone genau ein Asset hat. Scheitert die Suche, bricht der Befehl ab, ohne etwas freizugeben. Danach prüft Marathon die Clips im Zielordner und meldet den Fortschritt alle 50 Clips im Protokoll.
 2. Die Job-Schleife (`run`) legt je freigegebenem Clip einen FTP-Job aus, höchstens `[limits] ftp` offene FTP-Jobs.
 3. Der FTP-Worker prüft den Ton (beide Kanäle, keine Stille, kein Rauschen) und kopiert nur dann nach `ftp_dir` unter dem Namen nach `proxy_name`.
 4. Die Job-Schleife sammelt den Report ein.

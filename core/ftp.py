@@ -10,9 +10,13 @@ from .constants import ftp_sections
 from .ftpcheck import final_check
 from .layout import check_root, final_folder, join, load_mapping, share_path
 from .naming import ftp_name, proxy_name
-from .share import scan
+from .share import listing
 from .state import add_event, ftp_record, load_state, save_state
 from .util import clip_text, context, details, file_stamp, format_errors, issue, now, write_new
+
+
+# --------- STATIC ---------
+progress_step: int = 50
 
 
 # --------- COMMAND ---------
@@ -48,9 +52,13 @@ def send_to_ftp() -> None:
         return
 
     results = final_check(candidates, load_mapping())
+    log(f"send-to-ftp: Datenbankabgleich fertig, prüfe {len(candidates)} Clips im Zielordner …")
     ctx, released, failed = context(), 0, 0
     try:
-        for clip in candidates:
+        for index, clip in enumerate(candidates):
+            if index and index % progress_step == 0:
+                log(f"send-to-ftp: {index}/{len(candidates)} Clips geprüft ({released} freigegeben, "
+                    f"{failed} nicht freigegeben) …")
             proxy = clip["files"]["proxy"]
             final = final_folder(clip["collection"])
             source = share_path(join(final, proxy["name"]))
@@ -73,7 +81,7 @@ def send_to_ftp() -> None:
                         reason = "Kein Dateiname aus Identifier/Titel möglich"
                         failure = (reason, reason)
                     else:
-                        existing = scan(final).get(new_name.casefold())
+                        existing = listing(ctx, final).get(new_name.casefold())
                         if existing is not None and existing[0].casefold() != proxy["name"].casefold():
                             failure = ("Namenskonflikt im Zielordner", f"Datei bereits vorhanden: {existing[0]}")
 

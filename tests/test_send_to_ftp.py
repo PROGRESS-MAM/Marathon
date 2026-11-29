@@ -13,6 +13,7 @@ sys.modules.setdefault("toolbox", toolbox)
 from core import ftp
 from core.config import cfg
 from core.state import new_clip
+from core import share
 
 
 PROXY_NAME = "1234567_98765_10Mbit.mp4"
@@ -70,7 +71,7 @@ def _setup(monkeypatch, tmp_path):
 def test_releases_passed_clip(monkeypatch, tmp_path):
     _, _, ftp_dir, _, clip, _, source, _, _ = _setup(monkeypatch, tmp_path)
     source_before = source.read_bytes()
-    monkeypatch.setattr(ftp, "scan", lambda relative: {})
+    monkeypatch.setattr(ftp, "listing", lambda ctx, relative: {})
 
     ftp.send_to_ftp()
 
@@ -102,7 +103,7 @@ def test_rereleases_clip_with_error(monkeypatch, tmp_path):
     *_, clip, _, _, _, _ = _setup(monkeypatch, tmp_path)
     clip["ftp"] = {"error": {"category": "old", "detail": "old error", "at": "yesterday"},
                      "requested_at": None, "job": None, "copied_at": None, "attempts": 4}
-    monkeypatch.setattr(ftp, "scan", lambda relative: {})
+    monkeypatch.setattr(ftp, "listing", lambda ctx, relative: {})
 
     ftp.send_to_ftp()
 
@@ -120,7 +121,7 @@ def test_skips_requested_and_running(monkeypatch, tmp_path):
     available = _make_clip("98767")
     state["clips"][available["clip_id"]] = available
     monkeypatch.setattr(ftp, "final_check", lambda clips, mapping: {item["clip_id"]: None for item in clips})
-    monkeypatch.setattr(ftp, "scan", lambda relative: {})
+    monkeypatch.setattr(ftp, "listing", lambda ctx, relative: {})
 
     ftp.send_to_ftp()
 
@@ -131,7 +132,7 @@ def test_skips_copied(monkeypatch, tmp_path):
     *_, clip, _, _, _, _ = _setup(monkeypatch, tmp_path)
     clip["ftp"] = {"requested_at": None, "job": None, "copied_at": "copied"}
     monkeypatch.setattr(ftp, "final_check", lambda *args: pytest.fail("copied clip must not be checked"))
-    monkeypatch.setattr(ftp, "scan", lambda *args: pytest.fail("copied clip must not be searched"))
+    monkeypatch.setattr(ftp, "listing", lambda ctx, relative: pytest.fail("copied clip must not be searched"))
 
     ftp.send_to_ftp()
 
@@ -164,7 +165,7 @@ def test_no_candidates_no_search(monkeypatch, tmp_path):
     clip["active"] = False
     monkeypatch.setattr(ftp, "load_mapping", lambda: pytest.fail("mapping must not be loaded"))
     monkeypatch.setattr(ftp, "final_check", lambda *args: pytest.fail("final check must not run"))
-    monkeypatch.setattr(ftp, "scan", lambda *args: pytest.fail("folder scan must not run"))
+    monkeypatch.setattr(ftp, "listing", lambda ctx, relative: pytest.fail("folder scan must not run"))
 
     ftp.send_to_ftp()
 
@@ -191,3 +192,52 @@ def test_final_check_exception_propagates_unchanged(monkeypatch, tmp_path):
     assert repr(state) == before
     assert source.read_bytes() == PAYLOAD
     assert saves == []
+
+def _add_candidates(state, final_dir, clip_ids):
+    for clip_id in clip_ids:
+        clip = _make_clip(clip_id)
+        name = f"1234567_{clip_id}_10Mbit.mp4"
+        clip["files"]["proxy"]["name"] = name
+        (final_dir / name).write_bytes(PAYLOAD)
+        state["clips"][clip_id] = clip
+
+
+def test_scans_final_folder_once(monkeypatch, tmp_path):
+    _, final_dir, _, _, _, state, _, _, _ = _setup(monkeypatch, tmp_path)
+    clip_ids = ["98765", "98766", "98767"]
+    _add_candidates(state, final_dir, clip_ids)
+    original_scan = share.scan
+    scanned = []
+
+    def counting_scan(relative):
+        scanned.append(relative)
+        return original_scan(relative)
+
+    monkeypatch.setattr(share, "scan", counting_scan)
+
+    ftp.send_to_ftp()
+
+    assert all(state["clips"][clip_id]["ftp"]["requested_at"] for clip_id in clip_ids)
+    assert scanned == ["DEFA"]
+
+
+def test_progress_logged(monkeypatch, tmp_path):
+    _, final_dir, _, _, _, state, _, _, logs = _setup(monkeypatch, tmp_path)
+    clip_ids = ["98765", "98766", "98767", "98768", "98769"]
+    _add_candidates(state, final_dir, clip_ids)
+    monkeypatch.setattr(ftp, "progress_step", 2)
+    monkeypatch.setattr(ftp, "final_check",
+                        lambda clips, mapping: {clip["clip_id"]: "Prüfgrund" if clip["clip_id"] == "98766"
+                                               else None for clip in clips})
+
+    ftp.send_to_ftp()
+
+    expected = [
+        "send-to-ftp: Datenbankabgleich fertig, prüfe 5 Clips im Zielordner …",
+        "send-to-ftp: 2/5 Clips geprüft (1 freigegeben, 1 nicht freigegeben) …",
+        "send-to-ftp: 4/5 Clips geprüft (3 freigegeben, 1 nicht freigegeben) …",
+    ]
+    selected = [line for line in logs if "Datenbankabgleich fertig" in line or "Clips geprüft (" in line]
+    assert selected == expected
+    assert not any("5/5" in line for line in logs)
+
